@@ -107,7 +107,13 @@ async def get_queue():
             ExpressionAttributeValues={":s": "review", ":d": "review"}
         )
         items = response.get('Items', [])
-        
+
+        # The frontend reads submitted_at: when the video entered the queue
+        for item in items:
+            item['submitted_at'] = (item.get('review_submitted_at')
+                                    or item.get('decided_at')
+                                    or item.get('uploaded_at', ''))
+
         # Sort by review_submitted_at (or decided_at if not available)
         items.sort(key=lambda x: x.get('review_submitted_at', x.get('decided_at', '')))
         
