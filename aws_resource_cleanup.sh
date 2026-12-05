@@ -87,6 +87,9 @@ print_info "S3 Bucket: $PRIMARY_BUCKET"
 # Confirm deletion
 confirm_deletion
 
+# Resources that could not be deleted; reported in the summary
+FAILED_RESOURCES=()
+
 #━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # S3 Bucket Cleanup
 #━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -128,20 +131,11 @@ if aws s3api head-bucket --bucket "$PRIMARY_BUCKET" --region "$REGION" 2>/dev/nu
             while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
                 ATTEMPT=$((ATTEMPT + 1))
                 
-                # Get versions and delete markers
-                VERSIONS_OUTPUT=$(aws s3api list-object-versions \
-                    --bucket "$PRIMARY_BUCKET" \
-                    --region "$REGION" \
-                    --max-items 1000 \
-                    --output json 2>/dev/null || echo '{"Versions":[],"DeleteMarkers":[]}')
-                
-                # Count versions and delete markers - use a more reliable method
-                VERSIONS_COUNT=$(echo "$VERSIONS_OUTPUT" | grep -o '"VersionId"' | wc -l 2>/dev/null | awk '{print $1}' || echo "0")
-                DELETE_MARKERS_COUNT=$(echo "$VERSIONS_OUTPUT" | grep -o '"DeleteMarker": true' | wc -l 2>/dev/null | awk '{print $1}' || echo "0")
-                
-                # Ensure clean integers
-                VERSIONS_COUNT=$((VERSIONS_COUNT + 0))
-                DELETE_MARKERS_COUNT=$((DELETE_MARKERS_COUNT + 0))
+                # Count versions and delete markers with JMESPath (missing keys count as 0)
+                VERSIONS_COUNT=$(aws s3api list-object-versions --bucket "$PRIMARY_BUCKET" --region "$REGION" \
+                    --query 'length(Versions || `[]`)' --output text 2>/dev/null) || VERSIONS_COUNT=0
+                DELETE_MARKERS_COUNT=$(aws s3api list-object-versions --bucket "$PRIMARY_BUCKET" --region "$REGION" \
+                    --query 'length(DeleteMarkers || `[]`)' --output text 2>/dev/null) || DELETE_MARKERS_COUNT=0
                 
                 if [ "$VERSIONS_COUNT" -eq 0 ] && [ "$DELETE_MARKERS_COUNT" -eq 0 ]; then
                     break
@@ -234,6 +228,7 @@ if aws s3api head-bucket --bucket "$PRIMARY_BUCKET" --region "$REGION" 2>/dev/nu
         print_success "S3 bucket deleted: $PRIMARY_BUCKET"
     else
         print_error "Could not delete bucket: $PRIMARY_BUCKET"
+        FAILED_RESOURCES+=("S3 bucket: $PRIMARY_BUCKET")
         echo "Error output: $DELETE_OUTPUT"
         echo ""
         print_warning "Manual deletion required. Run these commands:"
@@ -329,6 +324,15 @@ done
 #━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Summary
 #━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+if [ ${#FAILED_RESOURCES[@]} -gt 0 ]; then
+    print_section "Cleanup Incomplete"
+    print_error "These resources were NOT deleted:"
+    for RESOURCE in "${FAILED_RESOURCES[@]}"; do
+        echo "  • $RESOURCE"
+    done
+    exit 1
+fi
 
 print_section "Cleanup Complete! 🎉"
 
